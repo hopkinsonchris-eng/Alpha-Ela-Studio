@@ -1,0 +1,13 @@
+{
+  "name": "alpha-ela-scenario-studio",
+  "version": "1.0.0",
+  "description": "Alpha ELA Phase 1 Scenario Studio — hosted web app",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
