@@ -88,13 +88,28 @@
     // (the best-first plateau that produced the stored ramps).
     const BASELINE_PLATEAU = 98235.6;            // model risked plateau behind stored ramps
     const rampScale = riskedPlateau / BASELINE_PLATEAU;
+    // Phase development cap (block ⑦): "1a" | "1b" | "2" | "3". Default "3" = base
+    // case (full development, reconciled). Missing on old saved scenarios → "3".
+    const phaseCap = state.phaseCap || "3";
     let econOut = null;
     if (global.ELAEcon) {
       const ek = { brent: e.brent, capexMult: e.capexMult, opexMult: e.opexMult,
                    discount: e.discount, gasPrice: e.gasPrice, royalty: e.royalty,
                    govtDecline: e.govtDecline };
-      econOut = global.ELAEcon.portfolio(ek, rampScale);
+      econOut = global.ELAEcon.portfolio(ek, rampScale, phaseCap);
     }
+    const phaseMeta = global.ELAEcon ? global.ELAEcon.PHASE_META : null;
+    const phaseTargetBopd = (phaseMeta && phaseMeta.targetBopd[phaseCap]) || null;
+    // Active-phase production plateau = sum of the in-program (active four) fields'
+    // block-⑦ plateau for the selected phase. This is the authoritative Phase plateau,
+    // exactly as in the Excel model: 1a → 83,500 · 1b → 120,000 (inclusive of 1a) ·
+    // 2 → 228,500 · 3 → 362,500. The bottom-up workover riskedPlateau still drives the
+    // best-first ramp shape, ramp speed (rampScale) and the risk haircut.
+    const PP = global.ELAEcon ? global.ELAEcon.PHASE_PLATEAU : null;
+    const phasePlateau = PP
+      ? state.fields.filter(f => f.inProgram)
+          .reduce((s, f) => s + ((PP[f.name] && PP[f.name][phaseCap]) || 0), 0)
+      : riskedPlateau;
     const npv  = econOut ? econOut.npv * 1000 : null;   // $000s (UI divides by 1000)
     const irr  = econOut ? econOut.irr : null;
     const peak = econOut ? econOut.peak : (totalBaseline + riskedPlateau);
@@ -104,6 +119,7 @@
 
     return { rows, ranked, unrisked, riskedPlateau, haircut, totalCapex, F,
              proj, npv, irr, peak, econOut, rampScale,
+             phaseCap, phaseTargetBopd, phaseMeta, phasePlateau,
              months: rampMonths(ranked, riskedPlateau, state.crews) };
   }
 
@@ -137,6 +153,7 @@
   function defaultState() {
     return {
       crews: 6,
+      phaseCap: "3",   // development cap: "1a" restart · "1b" Phase-1 · "2" · "3" full (base case)
       econ: { brent: 70, capexMult: 1, opexMult: 1, discount: 0.15, gasPrice: 3,
               royalty: 0.30, govtDecline: 0.05, tax: 0, drawdownYear: 2026 },
       classes: [
