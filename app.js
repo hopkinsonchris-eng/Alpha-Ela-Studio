@@ -27,6 +27,8 @@ function buildSidebar(){
       <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">
     </div>`;
   $("#side").innerHTML = `
+    <h3>Development phase</h3>
+    ${phaseControl(STATE.phaseCap||"3")}
     <h3>Economics</h3>
     ${slider("brent","Brent oil price",e.brent,30,120,1,"/bbl")}
     ${slider("discount","Discount rate (NPV)",e.discount,0.08,0.20,0.005,"%",100)}
@@ -63,6 +65,23 @@ function buildSidebar(){
   STATE.classes.forEach((c,i)=> bind("n_"+i, v=>STATE.classes[i].N=v, v=>fmt(v)) );
   // also update the small value labels for n
   STATE.classes.forEach((c,i)=>{ const el=$("#n_"+i); el.addEventListener("input",()=>{ $("#vn_"+i).textContent=fmt(parseFloat(el.value)); }); });
+  // phase selector (full recompute — updates KPIs, economics and active state)
+  $$("#phaseSeg button").forEach(b=>b.addEventListener("click",()=>{ STATE.phaseCap=b.dataset.ph; recompute(); }));
+}
+// segmented Phase 1a/1b/2/3 development-cap control (mirrors model block ⑦ + toggles)
+const PHASES=[
+  {k:"1a",t:"1a",s:"Restart · 83.5k · $123M"},
+  {k:"1b",t:"1b",s:"Phase 1 · 120k BOPD"},
+  {k:"2", t:"2", s:"Phase 2 plateau"},
+  {k:"3", t:"3", s:"Full dev · base case"},
+];
+function phaseControl(cur){
+  const meta=(window.ELAEcon&&ELAEcon.PHASE_META)||{targetBopd:{}};
+  const cap=PHASES.find(p=>p.k===cur)||PHASES[3];
+  return `<div class="seg" id="phaseSeg">
+    ${PHASES.map(p=>`<button data-ph="${p.k}" class="${p.k===cur?'on':''}" title="${p.s}">${p.t}</button>`).join("")}
+  </div>
+  <div class="seg-cap">${cap.s}</div>`;
 }
 // recompute but don't rebuild sidebar (keeps slider focus)
 let rcTimer=null;
@@ -134,17 +153,28 @@ function kpiRow(){
     <div class="kpi"><div class="label">Risk Haircut</div><div class="num">${fmt(r.haircut*100,1)}%</div><div class="sub">unrisked → risked</div></div>
   </div>`;
 }
+function phaseName(k){ return {"1a":"Phase 1a · Restart","1b":"Phase 1b · Phase-1 development","2":"Phase 2","3":"Phase 3 · Full development (base case)"}[k]||"Phase 3"; }
+function phaseBanner(r){
+  const k=r.phaseCap||"3";
+  const meta=r.phaseMeta||{targetBopd:{},ph1aCapexMM:123};
+  if(k==="3") return `<div class="flagbar" style="background:#eaf3ee;border-color:#bfe0cc;border-left-color:#1f7a4d;color:#225c3c"><b>Phase 3 — full development (base case).</b> Full-field 20-year economics reconciled number-for-number to the source model (portfolio NPV, IRR and CAPEX match to the dollar; per-field NPV within 0.1%). Use the <b>Development phase</b> selector to view the Phase 1a / 1b / 2 caps. NPV/IRR move with every input.</div>`;
+  if(k==="2") return `<div class="flagbar"><b>Phase 2 plateau.</b> Each field capped at its Phase-2 plateau (block ⑦ of the model). Economics recompute on the capped ramp; CAPEX schedule unchanged — same treatment as the model's phase toggles.</div>`;
+  const tgt=meta.targetBopd[k]; const cx=(k==="1a")?meta.ph1aCapexMM:null;
+  return `<div class="flagbar"><b>${phaseName(k)} — Phase-1 program target ${fmt(tgt)} BOPD${cx?` for $${fmt(cx,0)}M`:""}.</b> ${k==="1a"
+    ? "Restart-only cap (83,500 BOPD across the four active fields). Barrels above this roll into Phase 1b."
+    : "Full Phase-1 cap (120,000 BOPD across the four active fields) on the remaining Phase-1 budget. Barrels above 120,000 roll into Phase 2."} Each field capped at its ${k==="1a"?"Ph1a":"Ph1b"} plateau; economics recompute on the capped ramp. Matches the source model's block ⑦ + phase toggles.</div>`;
+}
 function viewDash(){
   const r=RESULT;
   const ramp=r.months.map(m=>({x:m.month,y:m.bopd}));
   const xt=[0,6,12,18,24,30,36].map(m=>({x:m,label:"M"+m}));
+  const phTgt=r.phaseTargetBopd;
   const trajItems=[
     {label:"Current baseline",v:STATE.fields.reduce((s,f)=>s+f.baseline,0),color:C.steel},
-    {label:"Phase 1 plateau",v:Math.round(r.riskedPlateau),color:C.gold},
+    {label:(phTgt?phaseName(r.phaseCap).split(" · ")[0]+" target":"Phase 1 plateau"),v:Math.round(phTgt||r.riskedPlateau),color:C.gold},
     {label:"Peak (incl base)",v:Math.round(r.peak),color:C.navy},
   ];
-  return kpiRow()+`
-  <div class="flagbar" style="background:#eaf3ee;border-color:#bfe0cc;border-left-color:#1f7a4d;color:#225c3c">Full-field 20-year economics reconciled number-for-number to the source model (portfolio NPV, IRR and CAPEX match to the dollar; per-field NPV within 0.1%). NPV/IRR move with every input below.</div>
+  return kpiRow()+phaseBanner(r)+`
   <div class="grid2">
     <div class="panel"><h2>Phase-1 production ramp</h2><div class="cap">Cumulative risked BOPD · best-first execution · ${STATE.crews} crews</div>
       ${lineChart([{pts:ramp,color:C.gold,fill:true}],{ymax:r.riskedPlateau*1.15,xticks:xt})}</div>
@@ -215,6 +245,7 @@ function viewCompare(){
   const metric=(label,fn,d=0,unit="")=>`<tr><td>${label}</td>${cols.map(c=>`<td>${fn(c)==null?"n/m":fmt(fn(c),d)+unit}</td>`).join("")}</tr>`;
   return `<div class="panel"><h2>Scenario comparison</h2><div class="cap">Current case vs saved scenarios</div>
     <table><thead><tr><th>Metric</th>${cols.map(c=>`<th>${c.name}</th>`).join("")}</tr></thead><tbody>
+    <tr><td>Development phase</td>${cols.map(c=>`<td>${phaseName(c.s.phaseCap||"3").split(" · ")[0]}</td>`).join("")}</tr>
     ${metric("Brent ($/bbl)",c=>c.s.econ.brent)}
     ${metric("Pₛ (PUD)",c=>c.s.classes[0].ps*100,0,"%")}
     ${metric("Crews",c=>c.s.crews)}
@@ -302,6 +333,8 @@ function exportExcel(){
     ["Peak production (BOPD)", Math.round(r.peak)],
     [],
     ["ECONOMIC ASSUMPTIONS"],
+    ["Development phase", phaseName(STATE.phaseCap||"3")],
+    ["Phase-1 program target (BOPD)", r.phaseTargetBopd || "n/a (full dev)"],
     ["Brent ($/bbl)", STATE.econ.brent],
     ["Discount rate (%)", +(STATE.econ.discount*100).toFixed(1)],
     ["CAPEX multiplier", STATE.econ.capexMult],
@@ -378,9 +411,10 @@ function openReport(){
     <div class="kpi"><div class="l">Haircut</div><div class="n">${fmt(r.haircut*100,1)}%</div><div style="font-size:9px;color:#8fa2b8">risk</div></div>
   </div>
   <h2>Scenario assumptions</h2>
-  <table><tr><td>Brent oil price</td><td>$${STATE.econ.brent}/bbl</td><td>Phase 1 Pₛ (PUD)</td><td>${fmt(STATE.classes[0].ps*100)}%</td></tr>
-  <tr><td>Discount rate</td><td>${fmt(STATE.econ.discount*100)}%</td><td>Parallel crews</td><td>${STATE.crews}</td></tr>
-  <tr><td>CAPEX / OPEX mult.</td><td>${fmt(STATE.econ.capexMult,2)}× / ${fmt(STATE.econ.opexMult,2)}×</td><td>Total wells</td><td>${fmt(STATE.classes.reduce((s,c)=>s+c.N,0))}</td></tr></table>
+  <table><tr><td>Development phase</td><td>${phaseName(STATE.phaseCap||"3")}${r.phaseTargetBopd?` · target ${fmt(r.phaseTargetBopd)} BOPD`:""}</td><td>Brent oil price</td><td>$${STATE.econ.brent}/bbl</td></tr>
+  <tr><td>Phase 1 Pₛ (PUD)</td><td>${fmt(STATE.classes[0].ps*100)}%</td><td>Discount rate</td><td>${fmt(STATE.econ.discount*100)}%</td></tr>
+  <tr><td>Parallel crews</td><td>${STATE.crews}</td><td>Total wells</td><td>${fmt(STATE.classes.reduce((s,c)=>s+c.N,0))}</td></tr>
+  <tr><td>CAPEX / OPEX mult.</td><td>${fmt(STATE.econ.capexMult,2)}× / ${fmt(STATE.econ.opexMult,2)}×</td><td>Total CAPEX ($MM)</td><td>${fmt(r.totalCapex/1000)}</td></tr></table>
   <h2>Activity classes</h2>
   <table><thead><tr><th>Class</th><th>Source</th><th>Wells</th><th>Eff. mean</th><th>Pₛ</th><th>Risked BOPD</th></tr></thead><tbody>${classRows}</tbody></table>
   <h2>Best-first execution priority</h2>
